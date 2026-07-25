@@ -1,0 +1,17 @@
+{
+  "_comment": "Company career boards fetched directly from their ATS. Add/remove freely. The token is the company slug in the board URL (e.g. boards-api.greenhouse.io/v1/boards/<token>/jobs). All tokens below were verified to respond.",
+  "greenhouse": [
+    "databricks", "stripe", "robinhood", "coinbase", "doordashusa", "figma",
+    "samsara", "gusto", "cloudflare", "mongodb", "datadog", "pinterest",
+    "roblox", "asana", "affirm", "scaleai", "anthropic", "duolingo",
+    "andurilindustries", "reddit", "dropbox", "airbnb", "squarespace",
+    "twilio", "okta"
+  ],
+  "lever": [
+    "palantir", "zoox", "veeva", "matchgroup", "octoenergy"
+  ],
+  "ashby": [
+    "openai", "ramp", "notion", "linear", "vanta", "sierra", "deel",
+    "modal", "replit", "supabase"
+  ]
+}

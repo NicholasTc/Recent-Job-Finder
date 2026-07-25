@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Job Finder</title>
+<style>
+  body { font-family: -apple-system, sans-serif; margin: 16px; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #ddd; padding: 6px 8px; text-align: left; }
+  th { background: #f5f5f5; position: sticky; top: 0; cursor: default; }
+  tr.applied { opacity: 0.45; }
+  .sp-yes { color: green; font-weight: 600; }
+  .sp-no { color: #c00; }
+  .sp-unknown { color: #888; }
+  .toolbar { margin-bottom: 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .toolbar input[type=text] { padding: 4px 8px; width: 220px; }
+  #status { color: #666; font-size: 12px; white-space: pre-line; }
+  button { padding: 5px 12px; cursor: pointer; }
+  .new-badge { background: #fffbcc; }
+  details { margin: 8px 0; font-size: 12px; color: #555; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <button id="refreshBtn" onclick="doRefresh(true)">Refresh now</button>
+  <input type="text" id="search" placeholder="Search title/company..." oninput="applyFilters()">
+  <select id="srcFilter" onchange="applyFilters()">
+    <option value="">All sources</option>
+    {% for s in jobs|map(attribute='source')|unique|sort %}
+    <option value="{{ s }}">{{ s }}</option>
+    {% endfor %}
+  </select>
+  <select id="spFilter" onchange="applyFilters()">
+    <option value="">Any sponsorship</option>
+    <option value="yes">Sponsorship: yes</option>
+    <option value="unknown">Sponsorship: unknown</option>
+    <option value="no">Sponsorship: no</option>
+  </select>
+  <label><input type="checkbox" id="hideApplied" onchange="applyFilters()"> hide applied</label>
+  <span id="count"></span>
+  <span id="status">
+    {%- if last_refresh %}Last refresh: {{ last_refresh | int | timestamp }}{% else %}Never refreshed yet.{% endif -%}
+  </span>
+</div>
+
+<details><summary>Last fetch details per source</summary>{{ last_statuses }}</details>
+
+<table id="jobs">
+  <thead>
+    <tr><th>Posted</th><th>Title</th><th>Company</th><th>Location</th>
+        <th>Sponsorship</th><th>Source</th><th>Applied</th></tr>
+  </thead>
+  <tbody>
+    {% for j in jobs %}
+    <tr class="{{ 'applied' if j.applied }}" data-id="{{ j.id }}"
+        data-source="{{ j.source }}" data-sp="{{ j.sponsorship }}"
+        data-text="{{ (j.title ~ ' ' ~ j.company ~ ' ' ~ (j.location or ''))|lower }}"
+        data-applied="{{ j.applied }}">
+      <td>{{ j.posted_at | timestamp if j.posted_at else '—' }}</td>
+      <td><a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a></td>
+      <td>{{ j.company }}</td>
+      <td>{{ j.location or '' }}</td>
+      <td class="sp-{{ j.sponsorship }}">{{ j.sponsorship }}</td>
+      <td>{{ j.source }}</td>
+      <td><input type="checkbox" {{ 'checked' if j.applied }}
+                 onchange="markApplied({{ j.id }}, this.checked, this)"></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<script>
+function applyFilters() {
+  const q = document.getElementById('search').value.toLowerCase();
+  const src = document.getElementById('srcFilter').value;
+  const sp = document.getElementById('spFilter').value;
+  const hideApplied = document.getElementById('hideApplied').checked;
+  let shown = 0;
+  document.querySelectorAll('#jobs tbody tr').forEach(tr => {
+    const ok = (!q || tr.dataset.text.includes(q))
+      && (!src || tr.dataset.source === src)
+      && (!sp || tr.dataset.sp === sp)
+      && (!hideApplied || tr.dataset.applied === '0');
+    tr.style.display = ok ? '' : 'none';
+    if (ok) shown++;
+  });
+  document.getElementById('count').textContent = shown + ' jobs';
+}
+
+async function markApplied(id, applied, el) {
+  await fetch('/applied/' + id, {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({applied})});
+  const tr = el.closest('tr');
+  tr.dataset.applied = applied ? '1' : '0';
+  tr.classList.toggle('applied', applied);
+  applyFilters();
+}
+
+async function doRefresh(force) {
+  const btn = document.getElementById('refreshBtn');
+  const status = document.getElementById('status');
+  btn.disabled = true;
+  status.textContent = 'Refreshing… (fetching all sources, ~10-30s)';
+  try {
+    const r = await fetch('/refresh?force=' + (force ? '1' : '0'), {method: 'POST'});
+    const d = await r.json();
+    if (d.skipped) { status.textContent = 'Recently refreshed — skipped.'; }
+    else { location.reload(); }
+  } catch (e) {
+    status.textContent = 'Refresh failed: ' + e;
+  }
+  btn.disabled = false;
+}
+
+applyFilters();
+{% if stale %}doRefresh(false);{% endif %}
+</script>
+</body>
+</html>
