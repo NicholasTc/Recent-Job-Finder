@@ -22,8 +22,9 @@ A personal, local-only job aggregator for the user's own job hunt: it pulls **re
 1. **Jobs are never deleted.** Old links must survive refreshes. Rows failing newer rules get `hidden=1` via `db.refilter(evaluate)` — never `DELETE`.
 2. **Refresh cooldown (30 min)** protects the JSearch free-tier quota (a few hundred requests/month; each refresh spends `len(JSEARCH_QUERIES) × JSEARCH_PAGES_PER_QUERY` = 6). Don't shorten casually; don't add queries without noting the quota cost to the user.
 3. **All gatekeeping goes through `filters.evaluate()`** — one entry point returning `(role_type, sponsorship)` or `None`. Don't scatter ad-hoc checks in fetchers.
-4. SimplifyJobs is exempt from the entry-signal requirement (repo is new-grad-curated); every other source passes `require_entry_signal=True`.
+4. `require_entry_signal` is `False` everywhere as of 2026-07-26 (see decision log) — don't flip it back to `True` without re-running the yield comparison, it was a measured trade-off, not an oversight.
 5. After any filter tightening, run the refilter recipe (README §7) so stored rows obey the new rules.
+6. **Filtering happens at ingest, not after storage** — rejected postings are never saved anywhere. This is a known limitation, not yet fixed (see "planned next phase" below); don't assume rejected jobs are recoverable from the DB.
 
 ## Commands
 
@@ -37,6 +38,7 @@ No tests or linters exist. Smoke-test and refilter one-liners are in README §7.
 
 ## History / decision log (newest first)
 
+- **2026-07-26 — source expansion + entry-signal gate dropped.** User asked for a review of data-pull quality/coverage and floated using LangChain + embeddings for smarter filtering. Findings, all empirically verified (not assumed): (1) filtering happens at ingest so there's no raw pool for a future smarter filter to work from — flagged as the real fix, scoped as a separate next phase, not built yet; (2) added `vanshb03/New-Grad-2027` as a new source (`fetch_vansh`, same schema as SimplifyJobs, ~1,089 non-overlapping URLs); (3) `companies.json` expanded 40→117 companies (Greenhouse 25→65, Lever 5→8, Ashby 10→44), all bulk-verified live before adding, Ashby now weighted toward AI-native companies (Cohere, Perplexity, Harvey, ElevenLabs, LangChain, Cursor, Crusoe); (4) SmartRecruiters tested (21 companies, keyless API works but near-zero real yield) and Workday tested (422, needs bespoke per-tenant payload) — both deprioritized with reasoning in README §3; (5) discovered the entry-signal requirement was rejecting almost everything from direct company boards because most companies don't label seniority in titles at all (e.g. Cohere: "Software Engineer, Data Infrastructure", no level marker) — measured the actual trade-off (208→265 jobs, +57) and, with user approval, dropped `require_entry_signal` to `False` everywhere, relying on `SENIORITY_EXCLUDE` + `required_years_ok` instead. User's plan for the next phase: raw storage decoupled from filtering (light discipline-only pre-filter), embeddings for semantic role-fit, an OpenAI structured-extraction LLM call (only on `unknown`-sponsorship postings, for cost control) for the hard citizenship/years facts, and explicitly **not** LangChain (unneeded orchestration weight for what's just two single API calls). None of phase 2 is implemented yet.
 - **2026-07-26 — filter overhaul.** User complained results were full of non-SWE (field service, HVAC, hardware, faculty) and non-entry (`Engineer 2/3`, `Level 3`, `Mid`) roles. Rebuilt `filters.py` around role buckets + discipline/seniority exclusions + defense blocklist + description-based experience check (`required_years_ok`, max 2 years). Refiltered DB: 360 rows hidden, ~216 visible (151 swe / 37 ai-llm / 10 full-stack / 8 fde / 6 mobile / 4 web). JSearch yield dropped 43→5 — correct behavior, most were clearance/defense jobs.
 - **2026-07-25 — JSearch v2 migration.** RapidAPI's JSearch **removed `/search`** (404 "Endpoint does not exist"); now `/search-v2`, response `{data: {jobs: [...], cursor}}` with cursor pagination. Field names per job unchanged. `RAPIDAPI_KEY` is configured in `.env` and verified working.
 - **2026-07-25 — Adzuna still keyless.** User will sign up later; fetcher raises `SkipSource` → shows as "skipped", not an error. Justification for having both aggregators (user asked): different indexes, quota asymmetry (Adzuna generous, JSearch tight), failure independence; Adzuna is the lowest-value source and optional.
@@ -45,7 +47,9 @@ No tests or linters exist. Smoke-test and refilter one-liners are in README §7.
 
 ## Known rough edges / possible next steps
 
+- **Biggest one: the raw-pool + embeddings/LLM filtering phase (README §8) is planned but not built.** This is the next real piece of work — don't start it without re-reading README §8 first, it's a genuine architecture change (new DB table, new OpenAI dependency, new cost model), not a small patch.
 - Federal-ish contractors not on the blocklist (e.g. "AMERICAN SYSTEMS") still appear with sponsorship `unknown`; when the user reports one as citizenship-only, add it to `DEFENSE_COMPANIES` and refilter.
 - JSearch results skew geographically (Google applies location weighting to query-only searches); fix would be metro-anchored queries, at quota cost.
-- Adzuna keys pending; once added, verify its yield survives `require_entry_signal=True` filtering.
+- Adzuna keys pending; once added, verify its yield under the now-relaxed (no entry-signal-required) filtering.
+- With entry-signal no longer required, some unmarked mid-level roles with no explicit years-required text may pass undetected — this is the known precision trade-off the embeddings/LLM phase is meant to recover, not a bug to patch with regex.
 - `role_type` for pre-overhaul hidden rows was assigned from title only; fine in practice.

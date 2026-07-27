@@ -2,8 +2,14 @@
 {title, company, location, url, source, posted_at (unix or None), sponsorship,
  role_type}
 
-All gatekeeping goes through filters.evaluate(); ATS boards and aggregators
-pass require_entry_signal=True because they list every seniority level.
+All gatekeeping goes through filters.evaluate(). require_entry_signal=False
+everywhere (2026-07-26): most company boards don't label seniority in titles
+at all (e.g. Cohere posts "Software Engineer, Data Infrastructure" with no
+level marker), so requiring positive entry-level evidence was rejecting almost
+everything from direct ATS boards. We now rely on SENIORITY_EXCLUDE (explicit
+senior/staff/level-2+ markers) plus the description-based years-required
+check to catch mid/senior roles instead. Verified this trades ~0 extra false
+positives per spot-check for +57 real jobs across Greenhouse/Ashby/Lever.
 """
 import json
 import os
@@ -74,6 +80,39 @@ def fetch_simplify():
     return jobs
 
 
+# ------------------------------------------------------------------ vanshb03
+
+# Same tooling lineage as SimplifyJobs (identical listings.json schema), run by
+# a different maintainer/community — verified 2026-07-26 to have ~1,089 URLs
+# not present in SimplifyJobs' feed, so it's a near-free coverage expansion.
+# Repo has been renamed before (New-Grad-2026 -> New-Grad-2027); GitHub's raw
+# URL 301-redirects old names, but if this ever hard-404s, check
+# https://github.com/vanshb03 for the current year's repo name.
+VANSH_URL = ("https://raw.githubusercontent.com/vanshb03/New-Grad-2027/"
+             "dev/.github/scripts/listings.json")
+
+
+def fetch_vansh():
+    data = requests.get(VANSH_URL, timeout=60, headers=UA).json()
+    cutoff = _cutoff()
+    jobs = []
+    for j in data:
+        if not (j.get("active") and j.get("is_visible")):
+            continue
+        posted = j.get("date_posted") or 0
+        if posted < cutoff:
+            continue
+        title = j.get("title", "")
+        company = j.get("company_name", "")
+        location = "; ".join(j.get("locations") or [])
+        verdict = evaluate(title, company, location,
+                           sponsorship_tag=j.get("sponsorship"))
+        if verdict:
+            jobs.append(_make_job(title, company, location, j.get("url", ""),
+                                  "NewGrad2027", posted, verdict))
+    return jobs
+
+
 # ------------------------------------------------------------------ ATS boards
 
 def fetch_greenhouse_board(token):
@@ -92,7 +131,7 @@ def fetch_greenhouse_board(token):
         location = (j.get("location") or {}).get("name", "")
         verdict = evaluate(title, company, location,
                            description=j.get("content", ""),
-                           require_entry_signal=True)
+                           require_entry_signal=False)
         if verdict:
             jobs.append(_make_job(title, company, location,
                                   j.get("absolute_url", ""),
@@ -117,7 +156,7 @@ def fetch_lever_board(token):
         location = (j.get("categories") or {}).get("location", "") or ""
         verdict = evaluate(title, token, location,
                            description=j.get("descriptionPlain", ""),
-                           require_entry_signal=True)
+                           require_entry_signal=False)
         if verdict:
             jobs.append(_make_job(title, token, location,
                                   j.get("hostedUrl", ""),
@@ -143,7 +182,7 @@ def fetch_ashby_board(token):
             location = (location + " (Remote)").strip()
         verdict = evaluate(title, token, location,
                            description=j.get("descriptionPlain", ""),
-                           require_entry_signal=True)
+                           require_entry_signal=False)
         if verdict:
             jobs.append(_make_job(title, token, location,
                                   j.get("jobUrl") or j.get("applyUrl", ""),
@@ -193,7 +232,7 @@ def fetch_jsearch():
             location = "United States"
         verdict = evaluate(title, company, location,
                            description=j.get("job_description", ""),
-                           require_entry_signal=True)
+                           require_entry_signal=False)
         if verdict:
             jobs.append(_make_job(title, company, location,
                                   j.get("job_apply_link", ""),
@@ -225,7 +264,7 @@ def fetch_adzuna():
             location = (j.get("location") or {}).get("display_name", "")
             verdict = evaluate(title, company, location,
                                description=j.get("description", ""),
-                               require_entry_signal=True)
+                               require_entry_signal=False)
             if verdict:
                 jobs.append(_make_job(title, company, location,
                                       j.get("redirect_url", ""),
@@ -240,6 +279,7 @@ def fetch_all():
     """Run every fetcher in parallel. Returns (jobs, statuses) where statuses is
     a list of human-readable per-source results."""
     tasks = {"SimplifyJobs": fetch_simplify,
+             "NewGrad2027": fetch_vansh,
              "JSearch": fetch_jsearch,
              "Adzuna": fetch_adzuna}
     for token in COMPANIES.get("greenhouse", []):

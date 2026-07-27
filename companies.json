@@ -1,17 +1,31 @@
 {
-  "_comment": "Company career boards fetched directly from their ATS. Add/remove freely. The token is the company slug in the board URL (e.g. boards-api.greenhouse.io/v1/boards/<token>/jobs). All tokens below were verified to respond.",
+  "_comment": "Company career boards fetched directly from their ATS. Add/remove freely. The token is the company slug in the board URL (e.g. boards-api.greenhouse.io/v1/boards/<token>/jobs). All tokens below were verified to respond (2026-07-26 sweep); a handful returned zero current jobs but are valid boards kept for future postings.",
   "greenhouse": [
     "databricks", "stripe", "robinhood", "coinbase", "doordashusa", "figma",
     "samsara", "gusto", "cloudflare", "mongodb", "datadog", "pinterest",
     "roblox", "asana", "affirm", "scaleai", "anthropic", "duolingo",
     "andurilindustries", "reddit", "dropbox", "airbnb", "squarespace",
-    "twilio", "okta"
+    "twilio", "okta",
+    "gitlab", "elastic", "instacart", "lyft", "brex", "checkr", "flexport",
+    "vercel", "netlify", "discord", "chime", "toast", "betterment", "carta",
+    "gemini", "mixpanel", "amplitude", "webflow", "airtable", "calendly",
+    "typeform", "attentive", "braze", "klaviyo", "iterable", "intercom",
+    "fastly", "newrelic", "pagerduty", "circleci", "relativity", "nuro",
+    "faire", "workato", "remote", "planetscale", "descope", "tailscale",
+    "postman", "prisma"
   ],
   "lever": [
-    "palantir", "zoox", "veeva", "matchgroup", "octoenergy"
+    "palantir", "zoox", "veeva", "matchgroup", "octoenergy",
+    "netflix", "kraken", "wealthsimple"
   ],
   "ashby": [
     "openai", "ramp", "notion", "linear", "vanta", "sierra", "deel",
-    "modal", "replit", "supabase"
+    "modal", "replit", "supabase",
+    "cohere", "perplexity", "mercor", "clickhouse", "temporal", "eightsleep",
+    "merge", "synthesia", "suno", "pika", "writer", "harvey", "lovable",
+    "cursor", "crusoe", "baseten", "decagon", "abridge", "rasa", "poolside",
+    "liquid-ai", "physicalintelligence", "elevenlabs", "speak", "pinecone",
+    "weaviate", "langchain", "exa", "vellum", "braintrust", "fal-ai",
+    "anyscale", "lambda", "loom", "hex"
   ]
 }
