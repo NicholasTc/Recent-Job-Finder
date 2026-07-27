@@ -1,23 +1,30 @@
 """Fetchers for every job source. Each returns a list of normalized job dicts:
-{title, company, location, url, source, posted_at (unix or None), sponsorship}
+{title, company, location, url, source, posted_at (unix or None), sponsorship,
+ role_type}
+
+All gatekeeping goes through filters.evaluate(); ATS boards and aggregators
+pass require_entry_signal=True because they list every seniority level.
 """
 import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import requests
 
-from filters import (classify_sponsorship, is_relevant_title, is_us_location,
-                     simplify_sponsorship)
+from filters import evaluate
 
 MAX_AGE_DAYS = int(os.environ.get("MAX_AGE_DAYS", "30"))
 TIMEOUT = 20
 UA = {"User-Agent": "Mozilla/5.0 (job-finder personal tool)"}
 
 COMPANIES = json.loads((Path(__file__).parent / "companies.json").read_text())
+
+
+class SkipSource(Exception):
+    """Source intentionally not fetched (e.g. API key not configured)."""
 
 
 def _cutoff():
@@ -31,6 +38,13 @@ def _iso_to_unix(s):
         return int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp())
     except ValueError:
         return None
+
+
+def _make_job(title, company, location, url, source, posted_at, verdict):
+    role_type, sponsorship = verdict
+    return {"title": title, "company": company, "location": location,
+            "url": url, "source": source, "posted_at": posted_at,
+            "sponsorship": sponsorship, "role_type": role_type}
 
 
 # ---------------------------------------------------------------- SimplifyJobs
@@ -50,22 +64,13 @@ def fetch_simplify():
         if posted < cutoff:
             continue
         title = j.get("title", "")
-        # Repo is already curated for new-grad, so no entry-signal requirement,
-        # but still drop non-SWE and excluded titles.
-        if not is_relevant_title(title, require_entry_signal=False):
-            continue
+        company = j.get("company_name", "")
         location = "; ".join(j.get("locations") or [])
-        if not is_us_location(location):
-            continue
-        jobs.append({
-            "title": title,
-            "company": j.get("company_name", ""),
-            "location": location,
-            "url": j.get("url", ""),
-            "source": "SimplifyJobs",
-            "posted_at": posted,
-            "sponsorship": simplify_sponsorship(j.get("sponsorship")),
-        })
+        verdict = evaluate(title, company, location,
+                           sponsorship_tag=j.get("sponsorship"))
+        if verdict:
+            jobs.append(_make_job(title, company, location, j.get("url", ""),
+                                  "SimplifyJobs", posted, verdict))
     return jobs
 
 
@@ -83,20 +88,15 @@ def fetch_greenhouse_board(token):
         if posted and posted < cutoff:
             continue
         title = j.get("title", "")
-        if not is_relevant_title(title):
-            continue
+        company = j.get("company_name") or token
         location = (j.get("location") or {}).get("name", "")
-        if not is_us_location(location):
-            continue
-        jobs.append({
-            "title": title,
-            "company": j.get("company_name") or token,
-            "location": location,
-            "url": j.get("absolute_url", ""),
-            "source": "Greenhouse",
-            "posted_at": posted,
-            "sponsorship": classify_sponsorship(j.get("content", "")),
-        })
+        verdict = evaluate(title, company, location,
+                           description=j.get("content", ""),
+                           require_entry_signal=True)
+        if verdict:
+            jobs.append(_make_job(title, company, location,
+                                  j.get("absolute_url", ""),
+                                  "Greenhouse", posted, verdict))
     return jobs
 
 
@@ -111,23 +111,17 @@ def fetch_lever_board(token):
         posted = int(posted / 1000) if posted else None
         if posted and posted < cutoff:
             continue
-        title = j.get("text", "")
-        if not is_relevant_title(title):
-            continue
-        location = (j.get("categories") or {}).get("location", "") or ""
         if j.get("country") and j["country"] != "US":
             continue
-        if not is_us_location(location):
-            continue
-        jobs.append({
-            "title": title,
-            "company": token,
-            "location": location,
-            "url": j.get("hostedUrl", ""),
-            "source": "Lever",
-            "posted_at": posted,
-            "sponsorship": classify_sponsorship(j.get("descriptionPlain", "")),
-        })
+        title = j.get("text", "")
+        location = (j.get("categories") or {}).get("location", "") or ""
+        verdict = evaluate(title, token, location,
+                           description=j.get("descriptionPlain", ""),
+                           require_entry_signal=True)
+        if verdict:
+            jobs.append(_make_job(title, token, location,
+                                  j.get("hostedUrl", ""),
+                                  "Lever", posted, verdict))
     return jobs
 
 
@@ -144,22 +138,16 @@ def fetch_ashby_board(token):
         if posted and posted < cutoff:
             continue
         title = j.get("title", "")
-        if not is_relevant_title(title):
-            continue
         location = j.get("location") or ""
         if j.get("isRemote") and "remote" not in location.lower():
             location = (location + " (Remote)").strip()
-        if not is_us_location(location):
-            continue
-        jobs.append({
-            "title": title,
-            "company": token,
-            "location": location,
-            "url": j.get("jobUrl") or j.get("applyUrl", ""),
-            "source": "Ashby",
-            "posted_at": posted,
-            "sponsorship": classify_sponsorship(j.get("descriptionPlain", "")),
-        })
+        verdict = evaluate(title, token, location,
+                           description=j.get("descriptionPlain", ""),
+                           require_entry_signal=True)
+        if verdict:
+            jobs.append(_make_job(title, token, location,
+                                  j.get("jobUrl") or j.get("applyUrl", ""),
+                                  "Ashby", posted, verdict))
     return jobs
 
 
@@ -168,42 +156,49 @@ def fetch_ashby_board(token):
 JSEARCH_QUERIES = [
     "entry level software engineer",
     "new grad software engineer",
-    "junior software developer",
+    "junior full stack developer",
 ]
+JSEARCH_PAGES_PER_QUERY = 2  # each page is one request against the monthly quota
 
 
 def fetch_jsearch():
     key = os.environ.get("RAPIDAPI_KEY")
     if not key:
-        raise RuntimeError("RAPIDAPI_KEY not set — skipping JSearch")
+        raise SkipSource("RAPIDAPI_KEY not set")
     headers = {"X-RapidAPI-Key": key, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
-    jobs = []
+    raw = []
     for q in JSEARCH_QUERIES:
-        r = requests.get(
-            "https://jsearch.p.rapidapi.com/search",
-            params={"query": q, "page": "1", "num_pages": "2",
-                    "date_posted": "week", "country": "us"},
-            headers=headers, timeout=30)
-        r.raise_for_status()
-        for j in r.json().get("data", []):
-            title = j.get("job_title", "")
-            if not is_relevant_title(title):
-                continue
-            loc_parts = [j.get("job_city"), j.get("job_state")]
-            location = ", ".join(p for p in loc_parts if p)
-            if j.get("job_is_remote"):
-                location = (location + " (Remote)").strip(", ")
-            if not location:
-                location = "United States"
-            jobs.append({
-                "title": title,
-                "company": j.get("employer_name", ""),
-                "location": location,
-                "url": j.get("job_apply_link", ""),
-                "source": "JSearch",
-                "posted_at": j.get("job_posted_at_timestamp"),
-                "sponsorship": classify_sponsorship(j.get("job_description", "")),
-            })
+        cursor = None
+        for _ in range(JSEARCH_PAGES_PER_QUERY):
+            params = {"query": q, "date_posted": "week", "country": "us"}
+            if cursor:
+                params["cursor"] = cursor
+            r = requests.get("https://jsearch.p.rapidapi.com/search-v2",
+                             params=params, headers=headers, timeout=30)
+            r.raise_for_status()
+            data = r.json().get("data") or {}
+            raw.extend(data.get("jobs") or [])
+            cursor = data.get("cursor")
+            if not cursor:
+                break
+    jobs = []
+    for j in raw:
+        title = j.get("job_title", "")
+        company = j.get("employer_name", "")
+        loc_parts = [j.get("job_city"), j.get("job_state")]
+        location = ", ".join(p for p in loc_parts if p)
+        if j.get("job_is_remote"):
+            location = (location + " (Remote)").strip(", ")
+        if not location:
+            location = "United States"
+        verdict = evaluate(title, company, location,
+                           description=j.get("job_description", ""),
+                           require_entry_signal=True)
+        if verdict:
+            jobs.append(_make_job(title, company, location,
+                                  j.get("job_apply_link", ""),
+                                  "JSearch", j.get("job_posted_at_timestamp"),
+                                  verdict))
     return jobs
 
 
@@ -214,7 +209,7 @@ def fetch_adzuna():
     app_id = os.environ.get("ADZUNA_APP_ID")
     app_key = os.environ.get("ADZUNA_APP_KEY")
     if not (app_id and app_key):
-        raise RuntimeError("ADZUNA_APP_ID/ADZUNA_APP_KEY not set — skipping Adzuna")
+        raise SkipSource("ADZUNA_APP_ID/ADZUNA_APP_KEY not set")
     jobs = []
     for q in ADZUNA_QUERIES:
         r = requests.get(
@@ -226,18 +221,16 @@ def fetch_adzuna():
         r.raise_for_status()
         for j in r.json().get("results", []):
             title = j.get("title", "").replace("<strong>", "").replace("</strong>", "")
-            if not is_relevant_title(title):
-                continue
+            company = (j.get("company") or {}).get("display_name", "")
             location = (j.get("location") or {}).get("display_name", "")
-            jobs.append({
-                "title": title,
-                "company": (j.get("company") or {}).get("display_name", ""),
-                "location": location,
-                "url": j.get("redirect_url", ""),
-                "source": "Adzuna",
-                "posted_at": _iso_to_unix(j.get("created")),
-                "sponsorship": classify_sponsorship(j.get("description", "")),
-            })
+            verdict = evaluate(title, company, location,
+                               description=j.get("description", ""),
+                               require_entry_signal=True)
+            if verdict:
+                jobs.append(_make_job(title, company, location,
+                                      j.get("redirect_url", ""),
+                                      "Adzuna", _iso_to_unix(j.get("created")),
+                                      verdict))
     return jobs
 
 
@@ -265,6 +258,8 @@ def fetch_all():
                 result = fut.result()
                 jobs.extend(result)
                 statuses.append(f"{name}: {len(result)} jobs")
+            except SkipSource as e:
+                statuses.append(f"{name}: skipped ({e})")
             except Exception as e:
                 statuses.append(f"{name}: ERROR — {e}")
     return jobs, statuses

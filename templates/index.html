@@ -31,6 +31,15 @@
     <option value="{{ s }}">{{ s }}</option>
     {% endfor %}
   </select>
+  <select id="roleFilter" onchange="applyFilters()">
+    <option value="">All roles</option>
+    <option value="full-stack">Full-stack</option>
+    <option value="web">Web / frontend / backend</option>
+    <option value="ai-llm">AI / LLM</option>
+    <option value="forward-deployed">Forward deployed</option>
+    <option value="mobile">Mobile</option>
+    <option value="swe">General SWE</option>
+  </select>
   <select id="spFilter" onchange="applyFilters()">
     <option value="">Any sponsorship</option>
     <option value="yes">Sponsorship: yes</option>
@@ -49,18 +58,20 @@
 <table id="jobs">
   <thead>
     <tr><th>Posted</th><th>Title</th><th>Company</th><th>Location</th>
-        <th>Sponsorship</th><th>Source</th><th>Applied</th></tr>
+        <th>Role</th><th>Sponsorship</th><th>Source</th><th>Applied</th></tr>
   </thead>
   <tbody>
     {% for j in jobs %}
     <tr class="{{ 'applied' if j.applied }}" data-id="{{ j.id }}"
         data-source="{{ j.source }}" data-sp="{{ j.sponsorship }}"
+        data-role="{{ j.role_type or '' }}"
         data-text="{{ (j.title ~ ' ' ~ j.company ~ ' ' ~ (j.location or ''))|lower }}"
         data-applied="{{ j.applied }}">
       <td>{{ j.posted_at | timestamp if j.posted_at else '—' }}</td>
       <td><a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a></td>
       <td>{{ j.company }}</td>
       <td>{{ j.location or '' }}</td>
+      <td>{{ j.role_type or '' }}</td>
       <td class="sp-{{ j.sponsorship }}">{{ j.sponsorship }}</td>
       <td>{{ j.source }}</td>
       <td><input type="checkbox" {{ 'checked' if j.applied }}
@@ -75,12 +86,14 @@ function applyFilters() {
   const q = document.getElementById('search').value.toLowerCase();
   const src = document.getElementById('srcFilter').value;
   const sp = document.getElementById('spFilter').value;
+  const role = document.getElementById('roleFilter').value;
   const hideApplied = document.getElementById('hideApplied').checked;
   let shown = 0;
   document.querySelectorAll('#jobs tbody tr').forEach(tr => {
     const ok = (!q || tr.dataset.text.includes(q))
       && (!src || tr.dataset.source === src)
       && (!sp || tr.dataset.sp === sp)
+      && (!role || tr.dataset.role === role)
       && (!hideApplied || tr.dataset.applied === '0');
     tr.style.display = ok ? '' : 'none';
     if (ok) shown++;

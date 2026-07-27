@@ -34,6 +34,11 @@ def connect():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
+    if "role_type" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN role_type TEXT")
+    if "hidden" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN hidden INTEGER DEFAULT 0")
     return conn
 
 
@@ -58,17 +63,19 @@ def upsert_jobs(jobs):
             cur = conn.execute(
                 """INSERT INTO jobs
                    (dedupe_key, title, company, location, url, source, posted_at,
-                    sponsorship, first_seen, last_seen)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)
+                    sponsorship, role_type, first_seen, last_seen, hidden)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,0)
                    ON CONFLICT(dedupe_key) DO UPDATE SET
                      last_seen=excluded.last_seen,
                      posted_at=COALESCE(jobs.posted_at, excluded.posted_at),
+                     role_type=COALESCE(excluded.role_type, jobs.role_type),
+                     hidden=0,
                      sponsorship=CASE WHEN jobs.sponsorship='unknown'
                                       THEN excluded.sponsorship
                                       ELSE jobs.sponsorship END""",
                 (key, j["title"], j["company"], j.get("location"), j["url"],
                  j["source"], j.get("posted_at"), j.get("sponsorship", "unknown"),
-                 now, now),
+                 j.get("role_type"), now, now),
             )
             if cur.lastrowid and conn.execute(
                 "SELECT first_seen FROM jobs WHERE dedupe_key=?", (key,)
@@ -78,13 +85,36 @@ def upsert_jobs(jobs):
     return new
 
 
-def all_jobs():
+def all_jobs(include_hidden=False):
     conn = connect()
+    where = "" if include_hidden else "WHERE hidden=0"
     rows = conn.execute(
-        "SELECT * FROM jobs ORDER BY posted_at IS NULL, posted_at DESC, first_seen DESC"
+        f"SELECT * FROM jobs {where} "
+        "ORDER BY posted_at IS NULL, posted_at DESC, first_seen DESC"
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def refilter(evaluate_fn):
+    """Re-apply the current filter rules to every stored row (title/company/
+    location only — descriptions aren't stored). Failing rows are hidden,
+    passing rows are unhidden and get their role_type refreshed.
+    Returns (kept, hidden) counts."""
+    conn = connect()
+    kept = hidden = 0
+    with conn:
+        for r in conn.execute("SELECT id, title, company, location, sponsorship FROM jobs"):
+            verdict = evaluate_fn(r["title"], r["company"], r["location"])
+            if verdict and r["sponsorship"] != "no":
+                conn.execute("UPDATE jobs SET hidden=0, role_type=? WHERE id=?",
+                             (verdict[0], r["id"]))
+                kept += 1
+            else:
+                conn.execute("UPDATE jobs SET hidden=1 WHERE id=?", (r["id"],))
+                hidden += 1
+    conn.close()
+    return kept, hidden
 
 
 def set_applied(job_id, applied):
