@@ -16,6 +16,7 @@
   .toolbar input[type=text] { padding: 4px 8px; width: 220px; }
   #status { color: #666; font-size: 12px; white-space: pre-line; }
   button { padding: 5px 12px; cursor: pointer; }
+  #appliedBtn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
   .new-badge { background: #fffbcc; }
   details { margin: 8px 0; font-size: 12px; color: #555; }
 </style>
@@ -46,7 +47,8 @@
     <option value="unknown">Sponsorship: unknown</option>
     <option value="no">Sponsorship: no</option>
   </select>
-  <label><input type="checkbox" id="hideApplied" onchange="applyFilters()"> hide applied</label>
+  <label><input type="checkbox" id="hideApplied" onchange="onHideAppliedChange()"> hide applied</label>
+  <button id="appliedBtn" onclick="toggleAppliedView()">Applied (<span id="appliedCount">0</span>)</button>
   <span id="count"></span>
   <span id="status">
     {%- if last_refresh %}Last refresh: {{ last_refresh | int | timestamp }}{% else %}Never refreshed yet.{% endif -%}
@@ -82,6 +84,28 @@
 </table>
 
 <script>
+let showOnlyApplied = false;
+
+function updateAppliedCount() {
+  const n = document.querySelectorAll('#jobs tbody tr[data-applied="1"]').length;
+  document.getElementById('appliedCount').textContent = n;
+}
+
+function toggleAppliedView() {
+  showOnlyApplied = !showOnlyApplied;
+  document.getElementById('appliedBtn').classList.toggle('active', showOnlyApplied);
+  if (showOnlyApplied) document.getElementById('hideApplied').checked = false;
+  applyFilters();
+}
+
+function onHideAppliedChange() {
+  if (document.getElementById('hideApplied').checked) {
+    showOnlyApplied = false;
+    document.getElementById('appliedBtn').classList.remove('active');
+  }
+  applyFilters();
+}
+
 function applyFilters() {
   const q = document.getElementById('search').value.toLowerCase();
   const src = document.getElementById('srcFilter').value;
@@ -94,7 +118,8 @@ function applyFilters() {
       && (!src || tr.dataset.source === src)
       && (!sp || tr.dataset.sp === sp)
       && (!role || tr.dataset.role === role)
-      && (!hideApplied || tr.dataset.applied === '0');
+      && (!hideApplied || tr.dataset.applied === '0')
+      && (!showOnlyApplied || tr.dataset.applied === '1');
     tr.style.display = ok ? '' : 'none';
     if (ok) shown++;
   });
@@ -108,6 +133,7 @@ async function markApplied(id, applied, el) {
   const tr = el.closest('tr');
   tr.dataset.applied = applied ? '1' : '0';
   tr.classList.toggle('applied', applied);
+  updateAppliedCount();
   applyFilters();
 }
 
@@ -127,6 +153,7 @@ async function doRefresh(force) {
   btn.disabled = false;
 }
 
+updateAppliedCount();
 applyFilters();
 {% if stale %}doRefresh(false);{% endif %}
 </script>

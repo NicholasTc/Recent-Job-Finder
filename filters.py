@@ -11,12 +11,24 @@ import re
 
 # Seniority: anything above entry level. Roman/arabic level markers 2+ are out
 # (Engineer II/III, Software Engineer 2, Level 3); I/1 and unmarked are fine.
+# "intermediate" added 2026-07-26 — confirmed real false positives ("Intermediate
+# Backend Engineer", "Intermediate Fullstack Engineer") explicitly mid-level but
+# previously unmatched by any other seniority keyword.
 SENIORITY_EXCLUDE = re.compile(
     r"\b(senior|staff|principal|sr\.?|lead|manager|director|head of|vp"
-    r"|vice president|architect|distinguished|mid|expert|advanced"
+    r"|vice president|architect|distinguished|mid|expert|advanced|intermediate"
     r"|ii|iii|iv|[23456])\b|level [23456]",
     re.I,
 )
+
+# "Member of Technical Staff" is a generic AI-lab title track (used by
+# Cohere, OpenAI, Anthropic, etc. across all levels), not a corporate-ladder
+# seniority signal — confirmed real false negative 2026-07-26: titles like
+# "Member of Technical Staff, Training Infra Engineer" were blanket-rejected
+# because the word "staff" tripped SENIORITY_EXCLUDE. Strip the phrase before
+# that specific check only; bucket/discipline/clearance checks still see the
+# original title.
+_MOTS = re.compile(r"member of technical staff", re.I)
 
 # Disciplines / job families outside the user's target roles. Runs before
 # bucket matching so e.g. "Embedded Software Engineer" is rejected even though
@@ -36,6 +48,20 @@ DISCIPLINE_EXCLUDE = re.compile(
     r"|analyst|procurement|librarian|recruiter|sales|marketing|product manager"
     r"|program manager|specialist|technologist|operations|logistics|supply chain"
     r"|drafter|surveyor|gis\b|mapping|maintenance|mechanic)\b",
+    re.I,
+)
+
+# Business/executive/legal/sales functions that share surface vocabulary with
+# our role buckets (e.g. "AI" in "AI Transformation Owner, CRO") but aren't
+# engineering roles. account executive/counsel/producer/creative/strategist/
+# transformation owner/cro confirmed as real false positives in the
+# 2026-07-26 audit (real Ashby/Greenhouse data); attorney/general counsel/svp/
+# evp/rvp/chief-officer/ceo/cfo/coo/cto added defensively for the same
+# category, not individually confirmed in that sample.
+BUSINESS_FUNCTION_EXCLUDE = re.compile(
+    r"\b(account executive|counsel|attorney|producer|creative|strategist"
+    r"|transformation owner|general counsel|svp|evp|rvp"
+    r"|chief \w+ officer|ceo|cfo|coo|cro|cto)\b",
     re.I,
 )
 
@@ -89,7 +115,10 @@ def classify_role(title):
     any target role or hits an exclusion."""
     if not title:
         return None
-    if SENIORITY_EXCLUDE.search(title) or DISCIPLINE_EXCLUDE.search(title):
+    seniority_check_title = _MOTS.sub("", title)
+    if SENIORITY_EXCLUDE.search(seniority_check_title):
+        return None
+    if DISCIPLINE_EXCLUDE.search(title) or BUSINESS_FUNCTION_EXCLUDE.search(title):
         return None
     if CLEARANCE.search(title):
         return None
@@ -195,9 +224,14 @@ def simplify_sponsorship(tag):
 
 # ---------------------------------------------------------------- experience
 
+# "yoe" alias added 2026-07-26 — confirmed real false positives: titles like
+# "Software Engineer, Compute (8+ YOE)" state years explicitly in the TITLE
+# using the "YOE" abbreviation, which the original years+experience wording
+# didn't match, and 8 isn't in SENIORITY_EXCLUDE's bare-digit set either.
+# required_years_ok is now also run against the title in evaluate() below.
 YEARS_REQ = re.compile(
     r"(?:minimum|at least|requires?|must have)?\s*(\d{1,2})\s*(?:\+|or more|-\s*\d{1,2})?"
-    r"\s*years?[^.\n]{0,40}experience",
+    r"\s*(?:years?[^.\n]{0,40}experience|yoe\b)",
     re.I,
 )
 
@@ -242,6 +276,6 @@ def evaluate(title, company, location, description=None,
         sponsorship = classify_sponsorship(description)
     if sponsorship == "no":  # citizenship/no-sponsorship is a hard requirement
         return None
-    if not required_years_ok(description):
+    if not required_years_ok(description) or not required_years_ok(title):
         return None
     return role, sponsorship
